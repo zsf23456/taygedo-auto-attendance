@@ -509,6 +509,7 @@ async function refreshOrRebuildSession(
   credentialKey?: string,
 ): Promise<{ account: TaygedoAccount, accessToken: string }> {
   const password = resolveAccountPassword(account, accountPasswords, credentialKey)
+  let passwordLoginError: unknown
   if (account.phone && password && api.loginWithPassword && api.userCenterLogin) {
     try {
       const login = await api.loginWithPassword(account.phone, password, account.deviceId, {
@@ -528,8 +529,11 @@ async function refreshOrRebuildSession(
         accessToken: rebuilt.accessToken,
       }
     }
-    catch {
-      // Fall back to refreshToken / stored laohu credentials below.
+    catch (error) {
+      // Fall back to refreshToken / stored laohu credentials below,
+      // but keep the reason: if every fallback also fails, the summary
+      // must show why password auto-relogin did not rescue the account.
+      passwordLoginError = error
     }
   }
 
@@ -547,11 +551,17 @@ async function refreshOrRebuildSession(
   }
   catch (error) {
     if (!isRefreshRejected(error) || !account.laohuToken || !account.laohuUserId || !api.userCenterLogin) {
-      throw error
+      throw withReloginContext(error, passwordLoginError, Boolean(account.phone && password))
     }
   }
 
-  const rebuilt = await api.userCenterLogin(account.laohuToken, account.laohuUserId, account.deviceId)
+  let rebuilt
+  try {
+    rebuilt = await api.userCenterLogin(account.laohuToken, account.laohuUserId, account.deviceId)
+  }
+  catch (error) {
+    throw withReloginContext(error, passwordLoginError, Boolean(account.phone && password))
+  }
   const updatedAccount = withSession(account, {
     accessToken: rebuilt.accessToken,
     refreshToken: rebuilt.refreshToken,
@@ -561,6 +571,18 @@ async function refreshOrRebuildSession(
     account: updatedAccount,
     accessToken: rebuilt.accessToken,
   }
+}
+
+function withReloginContext(error: unknown, passwordLoginError: unknown, hasPasswordLogin: boolean): Error {
+  const base = error instanceof Error ? error : new Error(String(error))
+  if (passwordLoginError !== undefined) {
+    const reason = passwordLoginError instanceof Error ? passwordLoginError.message : String(passwordLoginError)
+    return new Error(`${base.message}；密码自动重登也失败：${reason}`)
+  }
+  if (!hasPasswordLogin) {
+    return new Error(`${base.message}；未存手机号和密码，无法自动重登，请在管理页用账号密码登录一次`)
+  }
+  return base
 }
 
 function resolveAccountPassword(

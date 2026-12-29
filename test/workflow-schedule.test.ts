@@ -2,10 +2,14 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 describe('scheduled attendance time', () => {
-  it('runs GitHub Actions attendance at 02:00 Asia/Shanghai', () => {
+  it('keeps GitHub Actions attendance manual-only in this fork', () => {
     const workflow = readFileSync('.github/workflows/attendance.yml', 'utf8')
 
-    expect(workflow).toContain("cron: '0 18 * * *'")
+    // 定时签到已迁移到 Cloudflare Workers，GitHub Actions 只保留手动触发，
+    // 避免两个定时任务重复签到。
+    expect(workflow).toContain('workflow_dispatch:')
+    expect(workflow).not.toContain('schedule:')
+    expect(workflow).not.toContain('cron:')
   })
 
   it('runs Cloudflare Worker cron at 02:00 Asia/Shanghai', () => {
@@ -49,14 +53,18 @@ describe('scheduled attendance time', () => {
     expect(ciWorkflow).toContain("./index.js")
   })
 
-  it('keeps scheduled workflows active without empty commits', () => {
+  it('does not need a keepalive job without a scheduled attendance workflow', () => {
     const workflow = readFileSync('.github/workflows/attendance.yml', 'utf8')
 
-    expect(workflow).toContain('workflow-keepalive:')
-    expect(workflow).toContain("if: github.event_name == 'schedule'")
-    expect(workflow).toContain('actions: write')
-    expect(workflow).toContain('uses: liskin/gh-workflow-keepalive@v1')
-    expect(workflow).not.toContain('git commit --allow-empty')
-    expect(workflow).not.toContain('git push')
+    expect(workflow).not.toContain('workflow-keepalive:')
+    expect(workflow).not.toContain('gh-workflow-keepalive')
+  })
+
+  it('syncs upstream automatically on a schedule', () => {
+    const workflow = readFileSync('.github/workflows/sync-upstream.yml', 'utf8')
+
+    expect(workflow).toContain('zzstar101/taygedo-auto-attendance')
+    expect(workflow).toContain('schedule:')
+    expect(workflow).toContain('workflow_dispatch:')
   })
 })
