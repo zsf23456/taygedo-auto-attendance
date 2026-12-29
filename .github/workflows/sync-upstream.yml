@@ -1,0 +1,74 @@
+name: 同步上游
+
+# 每天自动把上游 zzstar101/taygedo-auto-attendance 的新提交合并进来。
+# 合并冲突或测试不通过时不推送，workflow 直接失败（不占 Server 酱每天 5 条推送名额，
+# 失败看 GitHub Actions 记录 / 邮件即可）。同步成功后需重新部署 Cloudflare Worker 才生效。
+on:
+  schedule:
+    # UTC 19:17 = 北京时间次日 03:17，在每日签到（02:00）之后
+    - cron: '17 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          # 上游更新可能包含 .github/workflows 下的文件，默认 GITHUB_TOKEN 无权推送这类改动，
+          # 优先用已有的 GH_SECRET_UPDATE_TOKEN（PAT），没有时退回默认 token。
+          token: ${{ secrets.GH_SECRET_UPDATE_TOKEN || github.token }}
+
+      - name: 合并上游
+        id: merge
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream https://github.com/zzstar101/taygedo-auto-attendance.git
+          git fetch upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo '上游没有新提交，跳过。'
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
+          git log --oneline HEAD..upstream/main
+          if ! git merge --no-edit upstream/main; then
+            git merge --abort || true
+            echo '::error::合并上游出现冲突，已中止，未推送。需要手动合并。'
+            exit 1
+          fi
+
+      - name: Setup pnpm
+        if: steps.merge.outputs.changed == 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+
+      - name: Setup Node.js
+        if: steps.merge.outputs.changed == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: 安装依赖并测试
+        if: steps.merge.outputs.changed == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm test
+
+      - name: 推送合并结果
+        if: steps.merge.outputs.changed == 'true'
+        run: git push origin HEAD:main
+
