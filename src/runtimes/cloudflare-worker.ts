@@ -376,6 +376,7 @@ function renderManagementPage(): string {
         <div class="toolbar">
           <button id="submit" type="submit">账号密码登录</button>
           <button id="remember" class="secondary" type="button">记住 Token</button>
+          <button id="force-run" class="secondary" type="button">强制重跑签到</button>
         </div>
       </form>
       <div id="result" class="result">请选择登录模式后提交。</div>
@@ -414,6 +415,7 @@ function renderManagementPage(): string {
     const submitButton = document.querySelector('#submit')
     const result = document.querySelector('#result')
     const refreshStatusButton = document.querySelector('#refresh-status')
+    const forceRunButton = document.querySelector('#force-run')
     const statusMessage = document.querySelector('#status-message')
     const statusContent = document.querySelector('#status-content')
     const statusOutcome = document.querySelector('#status-outcome')
@@ -602,6 +604,35 @@ function renderManagementPage(): string {
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.error || 'HTTP 状态码 ' + response.status)
       return data
+    }
+
+    async function forceRunAttendance() {
+      const token = tokenInput.value.trim()
+      if (!token) {
+        result.className = 'result error'
+        result.textContent = '请先填写管理员 Token。'
+        return
+      }
+      forceRunButton.disabled = true
+      result.className = 'result'
+      result.textContent = '正在强制重跑签到...'
+      try {
+        const response = await fetch('/run?force=1', {
+          method: 'GET',
+          cache: 'no-store',
+          headers: { Authorization: 'Bearer ' + token },
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(data.error || 'HTTP 状态码 ' + response.status)
+        result.className = 'result ok'
+        result.textContent = data.summary || '签到已执行。'
+        await loadStatus()
+      } catch (error) {
+        result.className = 'result error'
+        result.textContent = error.message
+      } finally {
+        forceRunButton.disabled = false
+      }
     }
 
     async function loadStatus() {
@@ -879,6 +910,7 @@ function renderManagementPage(): string {
     })
     captchaInput.addEventListener('input', syncSubmitButton)
     refreshStatusButton.addEventListener('click', loadStatus)
+    forceRunButton.addEventListener('click', forceRunAttendance)
     form.addEventListener('submit', submitLogin)
     restoreCaptchaSession()
     syncMode()
