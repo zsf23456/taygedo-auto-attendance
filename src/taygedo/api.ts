@@ -308,8 +308,10 @@ export class TaygedoApi {
     })
     const response = await this.userCenterFetchImpl(request.url, request.init)
 
-    if (response.status === 402) {
-      throw new Error('REFRESH_REJECTED_402: refreshToken 已失效，请重新登录')
+    // 账号在别处登录被踢后，refreshToken 可能返回 401 空响应，也可能返回 402；
+    // 两者都表示 refreshToken 已失效，调用方应走重新登录恢复，而不是直接判失败。
+    if (response.status === 401 || response.status === 402) {
+      throw new Error(`REFRESH_REJECTED_402: refreshToken 已失效，请重新登录（HTTP ${response.status}）`)
     }
 
     const data = await readJson(response, 'refreshToken') as {
